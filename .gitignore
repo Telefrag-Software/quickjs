@@ -1,3 +1,4 @@
+Build/*
 *.a
 .obj/
 tests/bjson.so

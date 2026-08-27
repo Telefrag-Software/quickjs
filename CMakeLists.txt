@@ -1,0 +1,202 @@
+cmake_minimum_required(VERSION 3.5...4.2.1 FATAL_ERROR)
+
+option(QUICKJS_BUILD_LIBC "Build the QuickJS LibC library." ON)
+
+list(INSERT CMAKE_MODULE_PATH 0 ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
+
+include(CheckCCompilerFlag)
+
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" QUICKJS_VERSION)
+
+if(NOT QUICKJS_VERSION)
+	message(FATAL_ERROR "Failed to read 'VERSION' file.")
+endif()
+
+string(STRIP "${QUICKJS_VERSION}" QUICKJS_VERSION)
+string(REPLACE "-" "." QUICKJS_VERSION_CMAKE "${QUICKJS_VERSION}")
+
+project(QuickJS VERSION "${QUICKJS_VERSION_CMAKE}" LANGUAGES C)
+
+set(QUICKJS_LIBRARY_NAME "${PROJECT_NAME}")
+set(QUICKJS_LIBC_NAME "QuickJSLibC")
+
+set(QUICKJS_LIBRARY_HEADER_FILES
+	quickjs.h
+)
+
+set(QUICKJS_LIBRARY_SOURCE_FILES
+	cutils.c
+	cutils.h
+	dtoa.c
+	dtoa.h
+	libregexp-opcode.h
+	libregexp.c
+	libregexp.h
+	libunicode-table.h
+	libunicode.c
+	libunicode.h
+	list.h
+	quickjs-atom.h
+	quickjs-opcode.h
+	quickjs.c
+)
+
+add_library(${QUICKJS_LIBRARY_NAME} ${QUICKJS_LIBRARY_HEADER_FILES} ${QUICKJS_LIBRARY_SOURCE_FILES})
+
+add_library(${PROJECT_NAME}::${QUICKJS_LIBRARY_NAME} ALIAS ${QUICKJS_LIBRARY_NAME})
+
+set_target_properties(${QUICKJS_LIBRARY_NAME} PROPERTIES
+	C_STANDARD 11
+	C_STANDARD_REQUIRED ON
+	C_EXTENSIONS ON
+	OUTPUT_NAME "quickjs"
+)
+
+target_compile_features(${QUICKJS_LIBRARY_NAME} PRIVATE
+	c_std_11
+)
+
+check_c_compiler_flag("-fwrapv" HAS_FWRAPV)
+check_c_compiler_flag("-funsigned-char" HAS_FUNSIGNED_CHAR)
+
+if(HAS_FWRAPV)
+	target_compile_options(${QUICKJS_LIBRARY_NAME} PRIVATE -fwrapv)
+endif()
+
+if(HAS_FUNSIGNED_CHAR)
+	target_compile_options(${QUICKJS_LIBRARY_NAME} PRIVATE -funsigned-char)
+endif()
+
+target_compile_definitions(${QUICKJS_LIBRARY_NAME} PRIVATE
+	_GNU_SOURCE
+	CONFIG_VERSION="${QUICKJS_VERSION}"
+)
+
+target_include_directories(${QUICKJS_LIBRARY_NAME}
+	PUBLIC
+		$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+		$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+
+if(QUICKJS_BUILD_LIBC)
+	find_package(Threads REQUIRED)
+
+	set(QUICKJS_LIBC_HEADER_FILES
+		quickjs-libc.h
+	)
+
+	set(QUICKJS_LIBC_SOURCE_FILES
+		quickjs-libc.c
+	)
+
+	add_library(${QUICKJS_LIBC_NAME} ${QUICKJS_LIBC_HEADER_FILES} ${QUICKJS_LIBC_SOURCE_FILES})
+
+	add_library(${PROJECT_NAME}::${QUICKJS_LIBC_NAME} ALIAS ${QUICKJS_LIBC_NAME})
+
+	set_target_properties(${QUICKJS_LIBC_NAME} PROPERTIES
+		C_STANDARD 11
+		C_STANDARD_REQUIRED ON
+		C_EXTENSIONS ON
+		OUTPUT_NAME "quickjs-libc"
+	)
+
+	target_compile_features(${QUICKJS_LIBC_NAME} PRIVATE
+		c_std_11
+	)
+
+	if(HAS_FWRAPV)
+		target_compile_options(${QUICKJS_LIBC_NAME} PRIVATE -fwrapv)
+	endif()
+
+	if(HAS_FUNSIGNED_CHAR)
+		target_compile_options(${QUICKJS_LIBC_NAME} PRIVATE -funsigned-char)
+	endif()
+
+	target_compile_definitions(${QUICKJS_LIBC_NAME} PRIVATE
+		_GNU_SOURCE
+	)
+
+	target_include_directories(${QUICKJS_LIBC_NAME}
+		PUBLIC
+			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+			$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+	)
+
+	target_link_libraries(${QUICKJS_LIBC_NAME}
+		PUBLIC
+			${QUICKJS_LIBRARY_NAME}
+		PRIVATE
+			Threads::Threads
+			${CMAKE_DL_LIBS}
+	)
+endif()
+
+include(GNUInstallDirs)
+
+set(CONFIG_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}")
+set(GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(VERSION_CONFIG "${GENERATED_DIR}/${PROJECT_NAME}ConfigVersion.cmake")
+set(PROJECT_CONFIG "${GENERATED_DIR}/${PROJECT_NAME}Config.cmake")
+set(TARGETS_EXPORT_NAME "${PROJECT_NAME}Targets")
+set(NAMESPACE "${PROJECT_NAME}::")
+string(TOLOWER "${PROJECT_NAME}" INCLUDE_TARGET_DIRECTORY_NAME)
+
+include(CMakePackageConfigHelpers)
+
+write_basic_package_version_file(
+	"${VERSION_CONFIG}" COMPATIBILITY SameMajorVersion
+)
+
+if(QUICKJS_BUILD_LIBC)
+	set(QUICKJS_PROJECT_CONFIG_TEMPLATE_FILE_NAME "ConfigWithLibC.cmake.in")
+else()
+	set(QUICKJS_PROJECT_CONFIG_TEMPLATE_FILE_NAME "Config.cmake.in")
+endif()
+
+configure_package_config_file(
+	"cmake/${QUICKJS_PROJECT_CONFIG_TEMPLATE_FILE_NAME}"
+	"${PROJECT_CONFIG}"
+	INSTALL_DESTINATION "${CONFIG_INSTALL_DIR}"
+)
+
+set(INSTALL_TARGETS
+	${QUICKJS_LIBRARY_NAME}
+)
+
+if(QUICKJS_BUILD_LIBC)
+	list(APPEND INSTALL_TARGETS
+		${QUICKJS_LIBC_NAME}
+	)
+endif()
+
+install(
+	TARGETS ${INSTALL_TARGETS}
+	EXPORT "${TARGETS_EXPORT_NAME}"
+	LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+	ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+	RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+	INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+)
+
+install(
+	FILES ${QUICKJS_LIBRARY_HEADER_FILES}
+	DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/${INCLUDE_TARGET_DIRECTORY_NAME}"
+)
+
+if(QUICKJS_BUILD_LIBC)
+	install(
+		FILES ${QUICKJS_LIBC_HEADER_FILES}
+		DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/${INCLUDE_TARGET_DIRECTORY_NAME}"
+	)
+endif()
+
+install(
+	FILES "${PROJECT_CONFIG}" "${VERSION_CONFIG}"
+	DESTINATION "${CONFIG_INSTALL_DIR}"
+)
+
+install(
+	EXPORT "${TARGETS_EXPORT_NAME}"
+	NAMESPACE "${NAMESPACE}"
+	DESTINATION "${CONFIG_INSTALL_DIR}"
+)
